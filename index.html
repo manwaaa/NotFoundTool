@@ -445,23 +445,33 @@
       </div>
       <div class="modal-body">
         <p id="tracerModalDesc" style="font-size: 13px; color: var(--text-muted); line-height: 1.4;">
-          Instantly trace any Not Found book by ISBN barcode or Book Title to discover its assigned Box number and closure timestamp.
+          Instantly trace one or multiple Not Found books by ISBN barcode or Book Title to discover their assigned Box numbers and closure timestamps.
         </p>
-        <input 
-          type="text" 
-          id="tracerSearchInput" 
-          class="form-input" 
-          placeholder="Type ISBN or Book Title to trace..." 
-          style="height: 48px; font-size: 15px; font-family: var(--font-mono);"
-          oninput="traceBook(this.value)"
-        >
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <textarea
+            id="tracerSearchInput"
+            class="form-input"
+            rows="3"
+            placeholder="Type, scan, or paste one or multiple ISBNs (new lines, commas, or spaces) or a Book Title..."
+            style="height: auto; min-height: 78px; padding: 10px 12px; font-size: 14px; font-family: var(--font-mono); line-height: 1.5; resize: vertical;"
+            oninput="traceBook(this.value)"
+          ></textarea>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+            <span id="tracerQueryHint" style="font-size: 11px; color: var(--text-muted);">
+              Tip: Paste multiple ISBNs from Excel/Sheets or separate by new lines, commas, or spaces.
+            </span>
+            <button type="button" id="btnClearTracer" class="btn-action-sm" style="display: none; white-space: nowrap;" onclick="clearTracerSearch()">
+              ✕ Clear
+            </button>
+          </div>
+        </div>
 
         <div id="tracerResultsContainer" style="display: none; flex-direction: column; gap: 12px; margin-top: 12px; max-height: 440px; overflow-y: auto; padding-right: 4px;">
           <!-- Dynamically populated with all matching boxes -->
         </div>
 
         <div id="tracerEmptyState" style="text-align: center; padding: 24px 0; color: #94a3b8; font-size: 13px;">
-          Type an ISBN or Book Title above to search across all historical Box manifests.
+          Type or paste one or more ISBNs (or a Book Title) above to search across all historical Box manifests.
         </div>
       </div>
     </div>

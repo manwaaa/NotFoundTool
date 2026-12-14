@@ -105,7 +105,7 @@ function updateModeChrome() {
   if (tracerTitle) tracerTitle.textContent = `Manager Item Tracer — ${cfg.label}`;
   const tracerDesc = document.getElementById('tracerModalDesc');
   if (tracerDesc) {
-    tracerDesc.textContent = `Instantly trace any ${cfg.label} book by ISBN barcode or Book Title to discover its assigned Box number and closure timestamp.`;
+    tracerDesc.textContent = `Instantly trace one or multiple ${cfg.label} books by ISBN barcode or Book Title to discover their assigned Box numbers and closure timestamps.`;
   }
   const registryTitle = document.getElementById('registryModalTitle');
   if (registryTitle) registryTitle.textContent = `Master Box Registry — ${cfg.label}`;
@@ -1964,10 +1964,68 @@ async function transferCurrentInspectBox() {
 }
 
 // ── Manager Item Tracer ─────────────────────────────────────────────
+function parseTracerQueries(rawInput) {
+  const text = String(rawInput || '').trim();
+  if (!text) return [];
+
+  const rawSegments = text.split(/[\r\n,;\t]+/).map(s => s.trim()).filter(Boolean);
+  const tokens = [];
+
+  for (const seg of rawSegments) {
+    if (/\s/.test(seg)) {
+      const parts = seg.split(/\s+/).filter(Boolean);
+      const allIsbnLike = parts.length > 1 && parts.every(p => {
+        const cleaned = p.replace(/[^0-9X]/gi, '');
+        return cleaned.length >= 4 && /^[0-9][0-9\-]*[0-9X]$/i.test(p);
+      });
+      if (allIsbnLike) {
+        tokens.push(...parts);
+        continue;
+      }
+    }
+    tokens.push(seg);
+  }
+
+  const seen = new Set();
+  const parsed = [];
+  for (const raw of tokens) {
+    const term = raw.toLowerCase();
+    if (term.length < 2) continue;
+    const cleanDigits = term.replace(/[^0-9X]/gi, '');
+    const isIsbnLike = cleanDigits.length >= 4 && /^[0-9\-\s]+x?$/i.test(raw);
+    const key = isIsbnLike ? `isbn:${cleanDigits}` : `text:${term}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parsed.push({
+      raw,
+      term,
+      cleanDigits,
+      key
+    });
+  }
+
+  return parsed;
+}
+
+function clearTracerSearch() {
+  const input = document.getElementById('tracerSearchInput');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  traceBook('');
+}
+
 function openIsbnTracerModal() {
   openModal('tracerModal');
   const input = document.getElementById('tracerSearchInput');
   if (input) input.value = '';
+  const clearBtn = document.getElementById('btnClearTracer');
+  if (clearBtn) clearBtn.style.display = 'none';
+  const hint = document.getElementById('tracerQueryHint');
+  if (hint) {
+    hint.textContent = 'Tip: Paste multiple ISBNs from Excel/Sheets or separate by new lines, commas, or spaces.';
+  }
   const container = document.getElementById('tracerResultsContainer');
   if (container) {
     container.style.display = 'none';
@@ -1976,37 +2034,62 @@ function openIsbnTracerModal() {
   const empty = document.getElementById('tracerEmptyState');
   if (empty) {
     empty.style.display = 'block';
-    empty.textContent = 'Type an ISBN or Book Title above to search across all historical Box manifests.';
+    empty.textContent = 'Type or paste one or more ISBNs (or a Book Title) above to search across all historical Box manifests.';
   }
   setTimeout(() => { if (input) input.focus(); }, 100);
 }
 
 function traceBook(query) {
-  const term = (query || '').trim().toLowerCase();
+  const rawText = String(query || '');
   const container = document.getElementById('tracerResultsContainer');
   const empty = document.getElementById('tracerEmptyState');
+  const clearBtn = document.getElementById('btnClearTracer');
+  const hint = document.getElementById('tracerQueryHint');
   if (!container || !empty) return;
 
-  if (term.length < 2) {
+  if (clearBtn) {
+    clearBtn.style.display = rawText.trim().length > 0 ? 'inline-flex' : 'none';
+  }
+
+  const queries = parseTracerQueries(rawText);
+
+  if (hint) {
+    if (queries.length > 1) {
+      hint.textContent = `Tracing ${queries.length} items at once.`;
+    } else {
+      hint.textContent = 'Tip: Paste multiple ISBNs from Excel/Sheets or separate by new lines, commas, or spaces.';
+    }
+  }
+
+  if (queries.length === 0) {
     container.style.display = 'none';
     container.innerHTML = '';
     empty.style.display = 'block';
-    empty.textContent = 'Type an ISBN or Book Title above to search across all historical Box manifests.';
+    empty.textContent = 'Type or paste one or more ISBNs (or a Book Title) above to search across all historical Box manifests.';
     return;
   }
 
-  const cleanQueryDigits = term.replace(/[^0-9X]/gi, '');
   const registry = getStoredRegistry();
   const matches = [];
+  const foundQueryKeys = new Set();
 
   for (const box of registry) {
     const matchingBooks = [];
     for (const book of (box.books || [])) {
       const bookIsbnClean = (book.isbn || '').replace(/[^0-9X]/gi, '').toLowerCase();
-      const matchesIsbn = cleanQueryDigits.length >= 4 && bookIsbnClean.includes(cleanQueryDigits);
-      const matchesTitle = (book.title || '').toLowerCase().includes(term);
+      const bookTitleLower = (book.title || '').toLowerCase();
 
-      if (matchesIsbn || matchesTitle) {
+      let bookMatched = false;
+      for (const q of queries) {
+        const matchesIsbn = q.cleanDigits.length >= 4 && bookIsbnClean.includes(q.cleanDigits);
+        const matchesTitle = bookTitleLower.includes(q.term);
+        if (matchesIsbn || matchesTitle) {
+          foundQueryKeys.add(q.key);
+          bookMatched = true;
+        }
+      }
+
+      if (bookMatched) {
         matchingBooks.push(book);
       }
     }
@@ -2023,7 +2106,9 @@ function traceBook(query) {
     container.style.display = 'none';
     container.innerHTML = '';
     empty.style.display = 'block';
-    empty.textContent = `No Box record found matching "${escapeHtml(query)}".`;
+    empty.textContent = queries.length === 1
+      ? `No Box record found matching "${queries[0].raw}".`
+      : `No Box records found matching any of the ${queries.length} entered ISBNs / queries.`;
     return;
   }
 
@@ -2031,13 +2116,35 @@ function traceBook(query) {
   container.style.display = 'flex';
 
   const totalCopies = matches.reduce((acc, m) => acc + m.matchedBooks.length, 0);
+  const notFoundQueries = queries.filter(q => !foundQueryKeys.has(q.key));
+  const isMulti = queries.length > 1;
+
+  const summaryLeft = isMulti
+    ? `⚡ Matched <strong>${foundQueryKeys.size}</strong> of <strong>${queries.length}</strong> items across <strong>${matches.length}</strong> Box${matches.length === 1 ? '' : 'es'}`
+    : `⚡ Found in <strong>${matches.length}</strong> Different Box${matches.length === 1 ? '' : 'es'}`;
 
   let html = `
-    <div style="font-size: 12px; font-weight: 700; color: var(--primary-hover); background: var(--primary-light); border: 1px solid var(--primary-border); padding: 8px 12px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center;">
-      <span>⚡ Found in <strong>${matches.length}</strong> Different Box${matches.length === 1 ? '' : 'es'}</span>
+    <div style="font-size: 12px; font-weight: 700; color: var(--primary-hover); background: var(--primary-light); border: 1px solid var(--primary-border); padding: 8px 12px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+      <span>${summaryLeft}</span>
       <span style="font-size: 11px; color: var(--border-focus);">Total copies recorded: ${totalCopies}</span>
     </div>
   `;
+
+  if (isMulti && notFoundQueries.length > 0) {
+    const missingBadges = notFoundQueries
+      .map(q => `<span style="display: inline-block; font-family: var(--font-mono); font-size: 11px; background: #ffffff; border: 1px solid #fecaca; color: #991b1b; padding: 2px 6px; border-radius: 4px;">${escapeHtml(q.raw)}</span>`)
+      .join(' ');
+    html += `
+      <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px;">
+        <div style="font-size: 11px; font-weight: 700; color: #b91c1c;">
+          ⚠️ Not Found in Any Box (${notFoundQueries.length}):
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+          ${missingBadges}
+        </div>
+      </div>
+    `;
+  }
 
   matches.forEach(item => {
     const b = item.box;
