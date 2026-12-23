@@ -75,6 +75,7 @@ let isCloudConnected = false;
 let supabaseClient = null;
 let supabaseRealtimeChannel = null;
 let modeCloudReady = { not_found: true, others: true };
+let cloudRegistryCache = { not_found: null, others: null };
 
 function updateModeChrome() {
   const cfg = getModeConfig();
@@ -246,6 +247,9 @@ function escapeHtml(str) {
 
 function getStoredRegistry(modeId = activeMode) {
   const cfg = getModeConfig(modeId);
+  if (Array.isArray(cloudRegistryCache[modeId])) {
+    return cloudRegistryCache[modeId];
+  }
   try {
     const raw = localStorage.getItem(cfg.storageRegistry);
     const list = raw ? JSON.parse(raw) : [];
@@ -277,7 +281,12 @@ function saveRegistry(list, modeId = activeMode) {
       }
     });
   }
-  localStorage.setItem(cfg.storageRegistry, JSON.stringify(list));
+  cloudRegistryCache[modeId] = Array.isArray(list) ? list : [];
+  try {
+    localStorage.setItem(cfg.storageRegistry, JSON.stringify(list));
+  } catch (storageErr) {
+    console.warn(`Registry updated for ${cfg.label}, but local storage is unavailable or full:`, storageErr);
+  }
   if (modeId === activeMode) {
     updateReboxCountStat();
   }
@@ -734,6 +743,19 @@ alter table not_found_reboxes disable row level security;
 alter table others_reboxes disable row level security;
 alter table app_users disable row level security;
 
+-- Explicitly grant API access to every warehouse station
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table
+  not_found_reboxes,
+  others_reboxes,
+  app_users
+to anon, authenticated;
+grant usage, select on sequence
+  not_found_reboxes_id_seq,
+  others_reboxes_id_seq,
+  app_users_id_seq
+to anon, authenticated;
+
 -- 2. Enable Realtime updates (idempotent)
 do $$
 begin
@@ -987,8 +1009,7 @@ async function fetchAndSyncSupabaseRegistry(targetMode = activeMode) {
         }
       });
 
-      localStorage.setItem(cfg.storageRegistry, JSON.stringify(data));
-      localStorage.setItem(cfg.storageCounter, String(maxCloudNum));
+      cloudRegistryCache[targetMode] = data;
 
       if (targetMode === activeMode) {
         updateReboxCountStat();
@@ -996,6 +1017,13 @@ async function fetchAndSyncSupabaseRegistry(targetMode = activeMode) {
         if (document.getElementById('registryModal')?.classList.contains('active')) {
           renderMasterRegistry();
         }
+      }
+
+      try {
+        localStorage.setItem(cfg.storageRegistry, JSON.stringify(data));
+        localStorage.setItem(cfg.storageCounter, String(maxCloudNum));
+      } catch (storageErr) {
+        console.warn(`Cloud registry loaded for ${cfg.label}, but local storage is unavailable or full:`, storageErr);
       }
 
       // Lazily fix any legacy RB- rows in Supabase table
@@ -1146,6 +1174,7 @@ function disconnectCloud() {
     supabaseRealtimeChannel = null;
   }
   supabaseClient = null;
+  cloudRegistryCache = { not_found: null, others: null };
   setCloudStatus(false);
   closeModal('cloudConfigModal');
   showToast('Switched to local offline mode.');
@@ -1931,11 +1960,11 @@ async function transferCurrentInspectBox() {
 
     // Update local storage registries for both modes
     const srcReg = getStoredRegistry(srcModeId).filter(b => b.rebox_number !== box.rebox_number);
-    localStorage.setItem(srcConfig.storageRegistry, JSON.stringify(srcReg));
+    saveRegistry(srcReg, srcModeId);
 
     const targetReg = getStoredRegistry(targetModeId).filter(b => b.rebox_number !== nextBoxNum);
     targetReg.unshift(newRecord);
-    localStorage.setItem(targetConfig.storageRegistry, JSON.stringify(targetReg));
+    saveRegistry(targetReg, targetModeId);
 
     closeModal('inspectModal');
 
@@ -2338,7 +2367,7 @@ async function confirmResetAllData() {
       }
     }
 
-    localStorage.setItem(modeCfg.storageRegistry, '[]');
+    saveRegistry([], modeCfg.id);
     localStorage.setItem(modeCfg.storageCounter, '0');
     currentScannedBooks = [];
     currentAssignedRebox = null;

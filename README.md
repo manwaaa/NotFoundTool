@@ -108,6 +108,19 @@ alter table not_found_reboxes disable row level security;
 alter table others_reboxes disable row level security;
 alter table app_users disable row level security;
 
+-- Explicitly grant API access to every warehouse station
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table
+  not_found_reboxes,
+  others_reboxes,
+  app_users
+to anon, authenticated;
+grant usage, select on sequence
+  not_found_reboxes_id_seq,
+  others_reboxes_id_seq,
+  app_users_id_seq
+to anon, authenticated;
+
 -- 2. Enable Realtime updates (idempotent)
 do $$
 begin
